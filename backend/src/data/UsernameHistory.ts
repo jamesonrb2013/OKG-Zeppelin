@@ -7,16 +7,27 @@ import { dataSource } from "./dataSource.js";
 import { UsernameHistoryEntry } from "./entities/UsernameHistoryEntry.js";
 
 const CLEANUP_INTERVAL = 5 * MINUTES;
+const CLEANUP_RETRY_INTERVAL = 30 * SECONDS;
 
 async function cleanup() {
-  await cleanupUsernames();
-  setTimeout(cleanup, CLEANUP_INTERVAL);
+  let nextInterval = CLEANUP_INTERVAL;
+
+  try {
+    await cleanupUsernames();
+  } catch (error) {
+    // A temporary database/network failure must not become an unhandled rejection
+    // that takes down the entire bot. Retry cleanup shortly instead.
+    console.error("[DB] Username cleanup failed; retrying shortly:", error);
+    nextInterval = CLEANUP_RETRY_INTERVAL;
+  } finally {
+    setTimeout(() => void cleanup(), nextInterval);
+  }
 }
 
 if (!isAPI()) {
   // Start first cleanup 30 seconds after startup
   // TODO: Move to bot startup code
-  setTimeout(cleanup, 30 * SECONDS);
+  setTimeout(() => void cleanup(), 30 * SECONDS);
 }
 
 export const MAX_USERNAME_ENTRIES_PER_USER = 5;
