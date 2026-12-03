@@ -55,6 +55,8 @@ const envType = z.object({
   DB_DATABASE: z.string().optional(),
 
   REDIS_URL: z.string().min(1),
+  REDIS_USERNAME: z.string().optional(),
+  REDIS_PASSWORD: z.string().optional(),
 
   DEVELOPMENT_MYSQL_PASSWORD: z.string().optional(),
 
