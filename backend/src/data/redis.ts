@@ -1,63 +1,41 @@
 import { createClient } from "redis";
 import { env } from "../env.js";
 
-// Silly type inference issue...
-type RedisClient = ReturnType<typeof createClient>;
+// Render Key Value internal connections are plain redis:// connections.
+// This service and its Key Value instance are both in the Oregon region and
+// share the same Render workspace. Internal authentication is disabled.
+const RENDER_INTERNAL_REDIS_URL = "redis://red-dc8aet68bjmc73cusrjg:6379";
 
-// Render's documented authenticated URL is normally:
-// redis://default:<password>@<host>:6379
-// For compatibility with the URL format requested for this deployment:
-// redis://<host>:<password>@<host>:6379
-// treat a username equal to the Redis hostname as the Redis default user.
-const redisUrl = new URL(env.REDIS_URL.trim());
+// Use the known Render-private endpoint in production so a stale external
+// rediss:// URL or stale REDIS_USERNAME/REDIS_PASSWORD values cannot override it.
+// Local development continues to use REDIS_URL from the developer's environment.
+const redisUrl =
+  env.NODE_ENV === "production"
+    ? RENDER_INTERNAL_REDIS_URL
+    : env.REDIS_URL.trim();
 
-if (redisUrl.protocol !== "redis:" && redisUrl.protocol !== "rediss:") {
-  throw new Error("[REDIS] REDIS_URL must use redis:// or rediss://");
+const parsedRedisUrl = new URL(redisUrl);
+
+if (parsedRedisUrl.protocol !== "redis:" && parsedRedisUrl.protocol !== "rediss:") {
+  throw new Error("[REDIS] Redis URL must use redis:// or rediss://");
 }
 
-const hostname = redisUrl.hostname;
-const urlUsername = redisUrl.username ? decodeURIComponent(redisUrl.username) : undefined;
-const urlPassword = redisUrl.password ? decodeURIComponent(redisUrl.password) : undefined;
-
-const usernameFromUrl =
-  urlUsername && urlUsername.toLowerCase() === hostname.toLowerCase()
-    ? "default"
-    : urlUsername;
-
-const username = env.REDIS_USERNAME?.trim() || usernameFromUrl;
-const password = env.REDIS_PASSWORD || urlPassword;
-const database = redisUrl.pathname.length > 1 ? Number(redisUrl.pathname.slice(1)) : undefined;
-const port = Number(redisUrl.port || 6379);
-const useTls = redisUrl.protocol === "rediss:";
-
-if (!hostname || !Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error("[REDIS] REDIS_URL has an invalid host or port");
-}
-
-if ((username && !password) || (!username && password)) {
-  throw new Error("[REDIS] Configure both a Redis username and password, or neither");
+if (!parsedRedisUrl.hostname) {
+  throw new Error("[REDIS] Redis URL is missing its hostname");
 }
 
 console.log(
-  `[REDIS] Target ${hostname}:${port}; TLS=${useTls}; authentication=${Boolean(password)}; username=${username ?? "none"}`,
+  `[REDIS] Connecting to ${parsedRedisUrl.hostname}:${parsedRedisUrl.port || "6379"} using ${parsedRedisUrl.protocol === "rediss:" ? "TLS" : "plain TCP"}; authentication=${Boolean(parsedRedisUrl.username || parsedRedisUrl.password)}`,
 );
 
-export const redis: RedisClient = createClient({
-  url: redisUrl.toString(),
-  // Explicit credentials are only supplied when configured. When the URL's
-  // username is the hostname, the URL is normalized to Redis ACL user "default".
-  ...(username || password
-    ? {
-        username: username ?? "default",
-        password,
-      }
-    : {}),
+export const redis = createClient({
+  url: redisUrl,
   socket: {
-    ...(useTls ? { tls: true } : {}),
     reconnectStrategy: (retries, cause) => {
       const message = cause.message || "";
+
       if (/WRONGPASS|NOAUTH|Authentication required/i.test(message)) {
-        console.error("[REDIS] Authentication rejected. Check the Redis username/password configured in Render.");
+        console.error("[REDIS] Authentication was rejected. Check the Key Value internal-authentication setting.");
         return false;
       }
 
