@@ -4,7 +4,7 @@ import { env } from "../env.js";
 // Render Key Value internal connections are plain redis:// connections.
 // This service and its Key Value instance are both in the Oregon region and
 // share the same Render workspace. Internal authentication is disabled.
-const RENDER_INTERNAL_REDIS_URL = "redis://red-dc8aet68bjmc73cusrjg:6379";
+const RENDER_INTERNAL_REDIS_URL = "redis://red-dc8nj8flot8c73bar94g:6379";
 
 // Use the known Render-private endpoint in production so a stale external
 // rediss:// URL or stale REDIS_USERNAME/REDIS_PASSWORD values cannot override it.
