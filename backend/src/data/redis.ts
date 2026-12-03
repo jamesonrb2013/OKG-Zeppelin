@@ -1,41 +1,40 @@
 import { createClient } from "redis";
 import { env } from "../env.js";
 
-// Render Key Value internal connections are plain redis:// connections.
-// This service and its Key Value instance are both in the Oregon region and
-// share the same Render workspace. Internal authentication is disabled.
-const RENDER_INTERNAL_REDIS_URL = "redis://red-dc8nj8flot8c73bar94g:6379";
-
-// Use the known Render-private endpoint in production so a stale external
-// rediss:// URL or stale REDIS_USERNAME/REDIS_PASSWORD values cannot override it.
-// Local development continues to use REDIS_URL from the developer's environment.
-const redisUrl =
-  env.NODE_ENV === "production"
-    ? RENDER_INTERNAL_REDIS_URL
-    : env.REDIS_URL.trim();
-
+// Render injects REDIS_URL at runtime. Never bake environment-specific
+// connection details into the image or source code.
+const redisUrl = env.REDIS_URL.trim();
 const parsedRedisUrl = new URL(redisUrl);
 
 if (parsedRedisUrl.protocol !== "redis:" && parsedRedisUrl.protocol !== "rediss:") {
-  throw new Error("[REDIS] Redis URL must use redis:// or rediss://");
+  throw new Error("[REDIS] REDIS_URL must use redis:// or rediss://");
 }
 
 if (!parsedRedisUrl.hostname) {
-  throw new Error("[REDIS] Redis URL is missing its hostname");
+  throw new Error("[REDIS] REDIS_URL is missing its hostname");
 }
+
+// Optional ACL credentials can be supplied separately in Render. When present,
+// they override credentials embedded in REDIS_URL without logging the secret.
+if (env.REDIS_USERNAME || env.REDIS_PASSWORD) {
+  parsedRedisUrl.username = env.REDIS_USERNAME || parsedRedisUrl.username || "default";
+  parsedRedisUrl.password = env.REDIS_PASSWORD || parsedRedisUrl.password;
+}
+
+const connectionUrl = parsedRedisUrl.toString();
 
 console.log(
   `[REDIS] Connecting to ${parsedRedisUrl.hostname}:${parsedRedisUrl.port || "6379"} using ${parsedRedisUrl.protocol === "rediss:" ? "TLS" : "plain TCP"}; authentication=${Boolean(parsedRedisUrl.username || parsedRedisUrl.password)}`,
 );
 
 export const redis = createClient({
-  url: redisUrl,
+  url: connectionUrl,
   socket: {
     reconnectStrategy: (retries, cause) => {
       const message = cause.message || "";
 
       if (/WRONGPASS|NOAUTH|Authentication required/i.test(message)) {
-        console.error("[REDIS] Authentication was rejected. Check the Key Value internal-authentication setting.");
+        console.error("[REDIS] Authentication was rejected. Verify REDIS_URL and the Key Value authentication setting.");
         return false;
       }
 
